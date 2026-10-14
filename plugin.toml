@@ -1,0 +1,7 @@
+schema = 1
+id = "focuswiden"
+name = "Focus widen"
+version = "0.1.0"
+description = "In tabs with 4+ columns, the focused column takes width from the others"
+icon = "columns"
+window = "window.luau"
