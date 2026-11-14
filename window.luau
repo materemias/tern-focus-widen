@@ -15,6 +15,7 @@ local DEFAULT_WEIGHT = 2
 local WEIGHT_STEP = 0.25
 local MAX_WEIGHT = 4
 local POLL_MS = 150
+local DEAD_BAND = 1 -- cells; a divider closer than this to its target stays put
 
 type Tree = { pane: number?, split: string?, ratio: number?, [number]: Tree }
 
@@ -120,6 +121,11 @@ local function reachable(n: Tree): boolean
 	return handle(n) ~= nil and reachable(n[1]) and reachable(n[2])
 end
 
+-- Per tab, the width in cells of the run last resized, measured by a nudge. It only gates moves
+-- under DEAD_BAND; after a window resize the threshold is off by the resize factor until the next
+-- nudge measures it again.
+local runCells: { [number]: number } = {}
+
 local function widen(cx: any, normalized: boolean?)
 	local pane = cx.session:focused()
 	local tab = pane and cx.session:tab_of(pane)
@@ -191,7 +197,11 @@ local function widen(cx: any, normalized: boolean?)
 		local lever = handle(n)
 		local a, b = sum(n[1]), sum(n[2])
 		local want, now = a / (a + b), liveRatio(path)
-		if lever and math.abs(want - now) > 1e-3 then
+		-- Each widen rounds to whole cells again, so chasing a remainder under a cell would move a
+		-- divider by a cell on every revisit. Skip those, before the nudge once the width is known.
+		local known = runCells[tab]
+		local close = known ~= nil and math.abs(want - now) * (a + b) * known < DEAD_BAND
+		if lever and not close and math.abs(want - now) > 1e-3 then
 			-- The lever's side: the ratio left of the divider, the rest right of it.
 			local leftSide = direct(n[1]) == lever
 			local function side(r: number): number
@@ -202,9 +212,16 @@ local function widen(cx: any, normalized: boolean?)
 				local moved = liveRatio(path)
 				local rate = side(moved) / side(now) - 1 -- the side's relative growth for `step`
 				if math.abs(rate) > 1e-6 then
-					local cells = math.round((side(want) / side(moved) - 1) / rate * step)
-					if cells ~= 0 then
-						cx.layout:resize(lever, "right", cells)
+					-- One cell is `rate` of the side, so the run spans about this many cells.
+					runCells[tab] = 1 / (math.abs(rate) * side(now) * (a + b))
+					if (side(want) / side(now) - 1) / rate < DEAD_BAND then
+						-- Undone in the same frame: no visible move, no pty resize.
+						cx.layout:resize(lever, "right", -step)
+					else
+						local cells = math.round((side(want) / side(moved) - 1) / rate * step)
+						if cells ~= 0 then
+							cx.layout:resize(lever, "right", cells)
+						end
 					end
 				end
 			end
@@ -218,12 +235,12 @@ local function widen(cx: any, normalized: boolean?)
 	apply(group, groupPath)
 end
 
--- Polled rather than event-driven: Tern 0.5.1 skips some `focus` events (keyboard moves between
--- columns among them). Re-widens when the focused pane or the pane count changes, so a divider
--- dragged by hand stays until then.
+-- Re-widens when the focused pane or the pane count changes, so a divider dragged by hand stays
+-- until then. Tern's `focus` and pane events start it at once; the poll catches anything they miss
+-- (Tern 0.5.1 skipped `focus` for keyboard moves between columns), at up to POLL_MS of lag.
 local seen = ""
 
-local function poll(cx: any)
+local function check(cx: any)
 	if cx and enabled() then
 		local sig = tostring(cx.session:focused()) .. ":" .. #cx.session:panes()
 		if sig ~= seen then
@@ -231,7 +248,17 @@ local function poll(cx: any)
 			widen(cx)
 		end
 	end
+end
+
+local function poll(cx: any)
+	check(cx)
 	tern.timer(POLL_MS, poll)
+end
+
+for _, event in { "focus", "pane_created", "pane_closed" } do
+	tern.on(event, function(_, cx)
+		check(cx)
+	end)
 end
 
 local function rewiden()
