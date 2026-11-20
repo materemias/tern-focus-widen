@@ -8,6 +8,11 @@
 -- lever pane's side of a split by cells / that side's width at the last frame (stale until the
 -- next frame, so repeated moves compound). Each divider gets a one-cell nudge that measures this
 -- rate, then one move computed from it.
+--
+-- Auto-even: a tab of EVEN_MIN to EVEN_MAX tiled panes gets equal shares whenever it gains or
+-- loses a pane, unless a divider in it was dragged by hand. A dragged tab stays as it is until it
+-- is even again (dragged back, Tern's even, or "Focus widen: Even tab") or leaves that pane range.
+-- Tabs holding a plugin block are skipped.
 
 local MIN_COLUMNS = 4
 local MAX_SHARE = 0.5
@@ -16,6 +21,8 @@ local WEIGHT_STEP = 0.25
 local MAX_WEIGHT = 4
 local POLL_MS = 150
 local DEAD_BAND = 1 -- cells; a divider closer than this to its target stays put
+local EVEN_MIN, EVEN_MAX = 2, 3
+local EVEN_TOLERANCE = 0.02 -- of a split; a divider this close to even counts as evened
 
 type Tree = { pane: number?, split: string?, ratio: number?, [number]: Tree }
 
@@ -125,6 +132,130 @@ end
 -- under DEAD_BAND; after a window resize the threshold is off by the resize factor until the next
 -- nudge measures it again.
 local runCells: { [number]: number } = {}
+
+-- Per tab, what auto-even last saw: the pane count (0 outside the 2-3 range), the split ratios,
+-- and whether a divider was dragged since. Kept in `tern.kv` under one key per tab and read fresh
+-- each time, so a reload or Tern update keeps it and windows (which share the store) don't
+-- overwrite each other's tabs.
+type EvenState = { n: number, sig: string, manual: boolean }
+local OUTSIDE: EvenState = { n = 0, sig = "", manual = false }
+
+local function getEven(tab: number): EvenState?
+	local v = tern.kv.get("even:" .. tostring(tab))
+	if type(v) ~= "table" then
+		return nil
+	end
+	return { n = v.n, sig = v.sig, manual = v.manual }
+end
+
+local function setEven(tab: number, st: EvenState?)
+	tern.kv.set("even:" .. tostring(tab), st)
+end
+
+local function isPlugin(cx: any, p: number): boolean
+	local info = cx.session:pane(p)
+	return info ~= nil and val(info.kind) == "plugin"
+end
+
+local function leaves(n: Tree, out: { number }): { number }
+	local p = val(n.pane)
+	if p then
+		table.insert(out, p)
+	else
+		leaves(n[1], out)
+		leaves(n[2], out)
+	end
+	return out
+end
+
+local function splitRatios(n: Tree, out: { number }): { number }
+	if not val(n.pane) then
+		table.insert(out, ratio(n))
+		splitRatios(n[1], out)
+		splitRatios(n[2], out)
+	end
+	return out
+end
+
+local function signature(rs: { number }): string
+	local parts = {}
+	for i, r in rs do
+		parts[i] = string.format("%.4f", r)
+	end
+	return table.concat(parts, ",")
+end
+
+-- Columns (or rows) `n` spans along `axis`: Tern's `even` gives each split's sides this many shares,
+-- so `A | (B / C)` evens to one half and `A | B | C` to thirds.
+local function span(n: Tree, axis: string): number
+	if val(n.pane) then
+		return 1
+	end
+	if val(n.split) == axis then
+		return span(n[1], axis) + span(n[2], axis)
+	end
+	return math.max(span(n[1], axis), span(n[2], axis))
+end
+
+-- Whether every split is within EVEN_TOLERANCE of what `even` would set: Tern's own even, or a
+-- divider dragged back by eye.
+local function isEven(n: Tree): boolean
+	if val(n.pane) then
+		return true
+	end
+	local axis = val(n.split)
+	local a, b = span(n[1], axis), span(n[2], axis)
+	return math.abs(ratio(n) - a / (a + b)) <= EVEN_TOLERANCE and isEven(n[1]) and isEven(n[2])
+end
+
+local function evenTab(cx: any, tab: number, n: number)
+	cx.layout:even(tab)
+	setEven(tab, { n = n, sig = signature(splitRatios(cx.session:layout(tab).root, {})), manual = false })
+end
+
+-- Runs on every poll: a drag shows up as changed ratios at an unchanged pane count. A tab dragged
+-- back to even counts as not dragged again.
+local function autoEven(cx: any)
+	local pane = cx.session:focused()
+	local tab = pane and cx.session:tab_of(pane)
+	local layout = tab and cx.session:layout(tab)
+	if not layout or layout.zoomed then
+		return
+	end
+	local panes = leaves(layout.root, {})
+	local n = #panes
+	local plugin = false
+	for _, p in panes do
+		plugin = plugin or isPlugin(cx, p)
+	end
+	local st = getEven(tab)
+	if n < EVEN_MIN or n > EVEN_MAX or plugin then
+		if not st or st.n ~= 0 then
+			setEven(tab, OUTSIDE)
+		end
+		return
+	end
+	local rs = splitRatios(layout.root, {})
+	local sig = signature(rs)
+	if not st then
+		-- Never seen: Tern opens every split at exactly one half, so anything else was dragged.
+		local untouched = true
+		for _, r in rs do
+			untouched = untouched and r == 0.5
+		end
+		if untouched then
+			evenTab(cx, tab, n)
+		else
+			setEven(tab, { n = n, sig = sig, manual = not isEven(layout.root) })
+		end
+	elseif st.manual or st.n == n then
+		if sig ~= st.sig then
+			setEven(tab, { n = n, sig = sig, manual = not isEven(layout.root) })
+		end
+	else
+		evenTab(cx, tab, n)
+	end
+end
 
 local function widen(cx: any, normalized: boolean?)
 	local pane = cx.session:focused()
@@ -242,6 +373,7 @@ local seen = ""
 
 local function check(cx: any)
 	if cx and enabled() then
+		autoEven(cx)
 		local sig = tostring(cx.session:focused()) .. ":" .. #cx.session:panes()
 		if sig ~= seen then
 			seen = sig
@@ -260,6 +392,12 @@ for _, event in { "focus", "pane_created", "pane_closed" } do
 		check(cx)
 	end)
 end
+
+tern.on("tab_closed", function(ev)
+	if getEven(ev.tab) then
+		setEven(ev.tab, nil)
+	end
+end)
 
 local function rewiden()
 	seen = ""
@@ -281,6 +419,21 @@ tern.command({
 			end
 		end
 		cx:toast("info", if on then "Focused column widens in tabs with 4+ columns" else "Focus widen off; columns evened")
+	end,
+})
+
+tern.command({
+	id = "even",
+	title = "Focus widen: Even tab",
+	run = function(cx)
+		local pane = cx.session:focused()
+		local tab = pane and cx.session:tab_of(pane)
+		local layout = tab and cx.session:layout(tab)
+		if layout then
+			-- Clears a drag: with 2-3 panes the tab is evened again when it gains or loses one.
+			evenTab(cx, tab, #leaves(layout.root, {}))
+			cx:toast("info", "Tab evened; auto-even is back on for it")
+		end
 	end,
 })
 
