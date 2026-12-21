@@ -20,7 +20,6 @@ local DEFAULT_WEIGHT = 2
 local WEIGHT_STEP = 0.25
 local MAX_WEIGHT = 4
 local POLL_MS = 150
-local DEAD_BAND = 1 -- cells; a divider closer than this to its target stays put
 local EVEN_MIN, EVEN_MAX = 2, 3
 local EVEN_TOLERANCE = 0.02 -- of a split; a divider this close to even counts as evened
 
@@ -127,11 +126,6 @@ local function reachable(n: Tree): boolean
 	end
 	return handle(n) ~= nil and reachable(n[1]) and reachable(n[2])
 end
-
--- Per tab, the width in cells of the run last resized, measured by a nudge. It only gates moves
--- under DEAD_BAND; after a window resize the threshold is off by the resize factor until the next
--- nudge measures it again.
-local runCells: { [number]: number } = {}
 
 -- Per tab, what auto-even last saw: the pane count (0 outside the 2-3 range), the split ratios,
 -- and whether a divider was dragged since. Kept in `tern.kv` under one key per tab and read fresh
@@ -328,11 +322,7 @@ local function widen(cx: any, normalized: boolean?)
 		local lever = handle(n)
 		local a, b = sum(n[1]), sum(n[2])
 		local want, now = a / (a + b), liveRatio(path)
-		-- Each widen rounds to whole cells again, so chasing a remainder under a cell would move a
-		-- divider by a cell on every revisit. Skip those, before the nudge once the width is known.
-		local known = runCells[tab]
-		local close = known ~= nil and math.abs(want - now) * (a + b) * known < DEAD_BAND
-		if lever and not close and math.abs(want - now) > 1e-3 then
+		if lever and math.abs(want - now) > 1e-5 then
 			-- The lever's side: the ratio left of the divider, the rest right of it.
 			local leftSide = direct(n[1]) == lever
 			local function side(r: number): number
@@ -343,17 +333,10 @@ local function widen(cx: any, normalized: boolean?)
 				local moved = liveRatio(path)
 				local rate = side(moved) / side(now) - 1 -- the side's relative growth for `step`
 				if math.abs(rate) > 1e-6 then
-					-- One cell is `rate` of the side, so the run spans about this many cells.
-					runCells[tab] = 1 / (math.abs(rate) * side(now) * (a + b))
-					if (side(want) / side(now) - 1) / rate < DEAD_BAND then
-						-- Undone in the same frame: no visible move, no pty resize.
-						cx.layout:resize(lever, "right", -step)
-					else
-						local cells = math.round((side(want) / side(moved) - 1) / rate * step)
-						if cells ~= 0 then
-							cx.layout:resize(lever, "right", cells)
-						end
-					end
+					-- Fractional, not rounded to whole cells: Tern rounds the finished layout to
+					-- cells, and a divider left short of its share by a rounded move shifts every
+					-- column nested behind it, resizing panes whose share never changed.
+					cx.layout:resize(lever, "right", (side(want) / side(moved) - 1) / rate * step)
 				end
 			end
 		end
