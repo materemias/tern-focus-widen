@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.2.0 (2026-12-21)
+
 ### Features
 
 - In a tab with 4+ columns, the focused column widens and the others narrow as focus moves.

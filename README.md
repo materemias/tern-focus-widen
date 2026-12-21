@@ -8,6 +8,8 @@
 
 ![Four omp agents side by side in Tern: a click on each moves the extra width to it; then the Focus widen widget's card in the widget bar raises the focus width from 2× to 2.5× and the focused agent widens](docs/focus-widen.gif)
 
+[Watch the MP4](docs/focus-widen.mp4)
+
 A [Tern](https://stencil.so/tern) plugin. In a tab with four or more side-by-side columns, the focused column gets twice the width of each other column, never more than half the row. Move focus and the widths follow, with Tern's own glide. Columns whose width doesn't change keep it exactly, so the programs in them are not resized.
 
 **Configure it from Tern's widget bar.** The Focus widen widget shows the current setting, `4+ · 2.00×`; click it and its − and + buttons change how many columns turn it on and how wide the focused one gets. Each click applies at once.
