@@ -528,7 +528,7 @@ tern.chrome.widget("width", {
 				{ id = "columns", label = "Min columns", text = tostring(n), actions = buttons },
 				{ id = "weight", label = "Focus width", text = factor, actions = buttons },
 				{ text = "Half-row cap at 4+ columns", tone = "muted" },
-			},
+			} :: { WidgetCardRow },
 		}
 	end,
 })
