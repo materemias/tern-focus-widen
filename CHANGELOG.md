@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.2.1 (2026-12-21)
+
+### Fixes
+
+- Raising Min columns evens every row below it, also in tabs zoomed at the time.
+
 ## 0.2.0 (2026-12-21)
 
 ### Features
