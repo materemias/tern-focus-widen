@@ -32,30 +32,12 @@ A copy linked with `tern plugin link` (a git checkout) never checks; update it w
 
 ## Configure
 
-The **Focus widen** widget shows the column threshold and the focus width, `4+ · 2.00×` by default, or `Off`. Click it, or rest the pointer on it, and its card has − and + buttons for both:
+Click the **Focus widen** widget and use its − and + buttons:
 
-- **Min columns:** how many side-by-side columns a row needs before the focused one widens, 2 or more.
-- **Focus width:** how many times wider the focused column is than each other column, from 1× to 4× in steps of 0.25.
+- **Min columns:** how many columns turn widening on (default 4).
+- **Focus width:** how much wider the focused column is (default 2×).
 
-The focus width and the on/off switch are also in the command palette:
-
-| Command | What it does |
-|---|---|
-| Focus widen: Toggle | Turns the plugin off, evening the current tab, or back on. |
-| Focus widen: Wider focused column | Adds 0.25× to the focus width. |
-| Focus widen: Narrower focused column | Takes 0.25× from the focus width. |
-| Focus widen: Even tab | Evens the current tab and clears a hand drag, so auto-even applies to it again. |
-
-Settings are kept in the plugin's store and survive restarts.
-
-## How it lays out a row
-
-- The focused column gets its share of the row, the other columns one share each. With four or more columns, the focused one never takes more than half the row.
-- Panes stacked on top of each other count as one column.
-- A column holding only a plugin block, such as an agents dashboard, keeps its width and doesn't count toward the threshold.
-- Rows inside rows work too: the plugin widens the outermost row around the focused pane that has enough columns.
-- A divider dragged by hand stays where you left it until focus moves to another pane or a pane opens or closes.
-- A zoomed tab is left alone.
+The palette has the same switches: **Focus widen: Toggle**, **Wider focused column**, **Narrower focused column**, and **Even tab**.
 
 ## Works well with
 
