@@ -1,8 +1,6 @@
 --!strict
--- Focus widen: in a tab with MIN_COLUMNS or more side-by-side columns, the focused column gets
--- `weight` shares of the width and every other column one share, but never more than MAX_SHARE of
--- the row. Columns holding only a plugin block (the agents dashboard) keep their width and don't
--- count toward MIN_COLUMNS.
+-- Widen the focused column from the configured number of columns. Plugin-only
+-- columns keep their width and don't count. Cap the focus at half the row at 4+.
 --
 -- The plugin API reads split ratios but resizes in cells, and `cx.layout:resize` scales the
 -- lever pane's side of a split by cells / that side's width at the last frame (stale until the
@@ -14,7 +12,7 @@
 -- is even again (dragged back, Tern's even, or "Focus widen: Even tab") or leaves that pane range.
 -- Tabs holding a plugin block are skipped.
 
-local MIN_COLUMNS = 4
+local DEFAULT_COLUMNS = 4
 local MAX_SHARE = 0.5
 local DEFAULT_WEIGHT = 2
 local WEIGHT_STEP = 0.25
@@ -35,6 +33,11 @@ end
 
 local function enabled(): boolean
 	return tern.kv.get("enabled") ~= false
+end
+
+local function minColumns(): number
+	local n = tern.kv.get("minColumns")
+	return if type(n) == "number" and n >= 2 and n % 1 == 0 then n else DEFAULT_COLUMNS
 end
 
 local function weight(): number
@@ -71,9 +74,9 @@ local function flatten(n: Tree, share: number, out: { { node: Tree, share: numbe
 	return out
 end
 
--- The outermost run of side-by-side splits around `pane` with MIN_COLUMNS countable columns, and
+-- The outermost run of side-by-side splits around `pane` with enough countable columns, and
 -- its path of child indices from `n`.
-local function findGroup(n: Tree, pane: number, fixed: (Tree) -> boolean, path: { number }): (Tree?, { number })
+local function findGroup(n: Tree, pane: number, fixed: (Tree) -> boolean, path: { number }, minimum: number): (Tree?, { number })
 	if val(n.pane) then
 		return nil, path
 	end
@@ -87,7 +90,7 @@ local function findGroup(n: Tree, pane: number, fixed: (Tree) -> boolean, path: 
 				focusCol = c.node
 			end
 		end
-		if focusCol and count >= MIN_COLUMNS and not fixed(focusCol) then
+		if focusCol and count >= minimum and not fixed(focusCol) then
 			return n, path
 		end
 	end
@@ -96,7 +99,7 @@ local function findGroup(n: Tree, pane: number, fixed: (Tree) -> boolean, path: 
 		if child and contains(child, pane) then
 			local sub = table.clone(path)
 			table.insert(sub, i)
-			return findGroup(child, pane, fixed, sub)
+			return findGroup(child, pane, fixed, sub, minimum)
 		end
 	end
 	return nil, path
@@ -251,7 +254,7 @@ local function autoEven(cx: any)
 	end
 end
 
-local function widen(cx: any, normalized: boolean?)
+local function widen(cx: any, minimum: number, w: number, normalized: boolean?, previous: number?)
 	local pane = cx.session:focused()
 	local tab = pane and cx.session:tab_of(pane)
 	local layout = tab and cx.session:layout(tab)
@@ -263,7 +266,12 @@ local function widen(cx: any, normalized: boolean?)
 		local info = p and cx.session:pane(p)
 		return info ~= nil and val(info.kind) == "plugin"
 	end
-	local group, groupPath = findGroup(layout.root, pane, fixed, {})
+	local group, groupPath = findGroup(layout.root, pane, fixed, {}, minimum)
+	if not group and previous and previous < minimum then
+		-- Release only a row that just fell below the threshold.
+		group, groupPath = findGroup(layout.root, pane, fixed, {}, previous)
+		minimum, w = previous, 1
+	end
 	if not group then
 		return
 	end
@@ -281,7 +289,7 @@ local function widen(cx: any, normalized: boolean?)
 		for i = 2, #columns do
 			cx.layout:move(columns[i].node.pane, columns[i - 1].node.pane, "right", { focus = false })
 		end
-		widen(cx, true)
+		widen(cx, minimum, w, true)
 		return
 	end
 
@@ -294,8 +302,10 @@ local function widen(cx: any, normalized: boolean?)
 			others += 1
 		end
 	end
-	local w = weight()
-	local focusShare = math.min(free * w / (others + w), MAX_SHARE)
+	local focusShare = free * w / (others + w)
+	if others >= 3 then
+		focusShare = math.min(focusShare, MAX_SHARE)
+	end
 	local target: { [Tree]: number } = {}
 	for _, c in columns do
 		target[c.node] = if fixed(c.node)
@@ -360,7 +370,7 @@ local function check(cx: any)
 		local sig = tostring(cx.session:focused()) .. ":" .. #cx.session:panes()
 		if sig ~= seen then
 			seen = sig
-			widen(cx)
+			widen(cx, minColumns(), weight())
 		end
 	end
 end
@@ -392,6 +402,7 @@ tern.command({
 	run = function(cx)
 		local on = not enabled()
 		tern.kv.set("enabled", on)
+		tern.chrome.refresh()
 		if on then
 			rewiden()
 		else
@@ -401,7 +412,7 @@ tern.command({
 				cx.layout:even(tab)
 			end
 		end
-		cx:toast("info", if on then "Focused column widens in tabs with 4+ columns" else "Focus widen off; columns evened")
+		cx:toast("info", if on then `Focus widen on from {minColumns()} columns` else "Focus widen off; columns evened")
 	end,
 })
 
@@ -420,10 +431,13 @@ tern.command({
 	end,
 })
 
-local function setWeight(cx: any, w: number)
+local function setWeight(cx: any, w: number, quiet: boolean?)
 	w = math.clamp(w, 1, MAX_WEIGHT)
 	tern.kv.set("weight", w)
-	cx:toast("info", string.format("Focused column: %.2f× the others (at most half the row)", w))
+	tern.chrome.refresh()
+	if not quiet then
+		cx:toast("info", string.format("Focused column: %.2f× (half-row cap at 4+ columns)", w))
+	end
 	rewiden()
 end
 
@@ -442,6 +456,43 @@ tern.command({
 		setWeight(cx, weight() - WEIGHT_STEP)
 	end,
 })
+
+local buttons = { { id = "less", label = "−" }, { id = "more", label = "+" } }
+tern.chrome.widget("width", {
+	name = "Focus widen",
+	icon = "columns",
+	render = function()
+		local n = minColumns()
+		local factor = string.format("%.2f×", weight())
+		return {
+			text = if enabled() then `{n}+ · {factor}` else "Off",
+			card = {
+				{ id = "columns", label = "Min columns", text = tostring(n), actions = buttons },
+				{ id = "weight", label = "Focus width", text = factor, actions = buttons },
+				{ text = "Half-row cap at 4+ columns", tone = "muted" },
+			},
+		}
+	end,
+})
+
+tern.on("widget_action", function(ev, cx)
+	if ev.widget ~= "width" then
+		return false
+	end
+	local delta = if ev.act == "more" then 1 else -1
+	if ev.row == "weight" then
+		setWeight(cx, weight() + delta * WEIGHT_STEP, true)
+	elseif ev.row == "columns" then
+		local old = minColumns()
+		local minimum = math.max(2, old + delta)
+		tern.kv.set("minColumns", minimum)
+		tern.chrome.refresh()
+		if enabled() and minimum ~= old then
+			widen(cx, minimum, weight(), false, old)
+		end
+	end
+	return true
+end)
 
 -- A timer rather than `window_start`: that hook fires once per window, not again after a plugin reload.
 tern.timer(0, poll)
