@@ -1,0 +1,27 @@
+name: Tests
+
+on:
+  # Branches only: a release tag runs these through release.yml.
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_call:
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    # Arch packages a current luau; luau-lsp comes from its GitHub release.
+    container: archlinux:latest
+    env:
+      LUAU_LSP_VERSION: "1.71.0"
+    steps:
+      - name: Install dependencies
+        run: pacman -Syu --noconfirm --needed luau curl unzip
+      - uses: actions/checkout@v7
+      - name: Install luau-lsp
+        run: |
+          mkdir -p "$HOME/.cache/luau-lsp"
+          curl -fsSL -o /tmp/luau-lsp.zip "https://github.com/JohnnyMorganz/luau-lsp/releases/download/$LUAU_LSP_VERSION/luau-lsp-linux-x86_64.zip"
+          unzip -o /tmp/luau-lsp.zip -d "$HOME/.cache/luau-lsp"
+      - name: Type check, tests and changelog
+        run: test/check.sh

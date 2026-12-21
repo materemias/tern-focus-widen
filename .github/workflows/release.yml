@@ -14,8 +14,16 @@ permissions:
   contents: write
 
 jobs:
+  # tests.yml's type check, tests and changelog check: only a passing tag is published.
+  tests:
+    if: github.ref_type == 'tag'
+    uses: ./.github/workflows/tests.yml
+    permissions:
+      contents: read
+
   publish:
     if: github.ref_type == 'tag'
+    needs: tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

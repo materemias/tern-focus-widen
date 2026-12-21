@@ -54,6 +54,10 @@ Each of these runs fine on its own, and none needs setup for the others.
 - When the focused column changes, the two panes whose width changes get a new size, so the programs in them redraw. The pane giving up width sometimes gets a second size, one column narrower, as the glide ends.
 - Tern has no event for a dragged divider, so the plugin checks the layout every 150 ms to tell a hand drag from its own changes.
 
+## Development
+
+`test/check.sh` type-checks `window.luau` against Tern's definitions in `types/`, runs the tests against a fake Tern, and checks `CHANGELOG.md`. It needs `luau` and [luau-lsp](https://github.com/JohnnyMorganz/luau-lsp) on your PATH or in `~/.cache/luau-lsp/`. CI runs the same script, and a release tag is published only when it passes.
+
 Tested with Tern 1.0.1.
 
 MIT.
