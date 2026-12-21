@@ -2,9 +2,11 @@
 
 **The column you work in gets the room. The others step aside.**
 
-![Four columns in a Tern tab: focus moves from the first column to the second, third and fourth and back, and the focused column widens each time while the one it left narrows](docs/focus-widen.gif)
+![Four omp agents side by side in Tern: a click on each moves the extra width to it; then the Focus widen widget's card in the widget bar raises the focus width from 2× to 2.5× and the focused agent widens](docs/focus-widen.gif)
 
 A [Tern](https://stencil.so/tern) plugin. In a tab with four or more side-by-side columns, the focused column gets twice the width of each other column, never more than half the row. Move focus and the widths follow, with Tern's own glide. Columns whose width doesn't change keep it exactly, so the programs in them are not resized.
+
+**Configure it from Tern's widget bar.** The Focus widen widget shows the current setting, `4+ · 2.00×`; click it and its − and + buttons change how many columns turn it on and how wide the focused one gets. Each click applies at once.
 
 Tabs with two or three panes, below the threshold, are kept even instead: they get equal widths whenever a pane opens or closes, unless you dragged a divider by hand. Tabs holding a plugin block are skipped.
 
@@ -16,9 +18,11 @@ tern plugin install github.com/materemias/tern-focus-widen
 
 It turns on at once. Update later with the same command plus `--force`.
 
-## Use
+Then put the widget in the widget bar: palette › **Edit widgets…** (or Settings › Appearance), and add **Focus widen**. Tern lets the user place widgets; a plugin can only offer one.
 
-The **Focus widen** widget shows the column threshold and the focus width, `4+ · 2.00×` by default, or `Off`. Its card has − and + buttons for both:
+## Configure
+
+The **Focus widen** widget shows the column threshold and the focus width, `4+ · 2.00×` by default, or `Off`. Click it, or rest the pointer on it, and its card has − and + buttons for both:
 
 - **Min columns:** how many side-by-side columns a row needs before the focused one widens, 2 or more.
 - **Focus width:** how many times wider the focused column is than each other column, from 1× to 4× in steps of 0.25.
