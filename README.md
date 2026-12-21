@@ -20,9 +20,13 @@ Tabs with two or three panes, below the threshold, are kept even instead: they g
 tern plugin install github.com/materemias/tern-focus-widen
 ```
 
-It turns on at once. Update later with the same command plus `--force`.
+It turns on at once. Then put the widget in the widget bar: palette › **Edit widgets…** (or Settings › Appearance), and add **Focus widen**. Tern lets the user place widgets; a plugin can only offer one.
 
-Then put the widget in the widget bar: palette › **Edit widgets…** (or Settings › Appearance), and add **Focus widen**. Tern lets the user place widgets; a plugin can only offer one.
+## Updates
+
+An installed copy checks GitHub for a new release at most once a day and shows one notice per new version. Run **Focus widen: Update** from the palette to install it, or **Focus widen: What's new** to read the release notes first. On iOS the notice still appears, and you update the plugin in Tern's plugins folder in the Files app.
+
+A copy linked with `tern plugin link` (a git checkout) never checks; update it with `git pull`.
 
 ## Configure
 
@@ -51,12 +55,20 @@ Settings are kept in the plugin's store and survive restarts.
 - A divider dragged by hand stays where you left it until focus moves to another pane or a pane opens or closes.
 - A zoomed tab is left alone.
 
+## Works well with
+
+Each of these runs fine on its own, and none needs setup for the others.
+
+- **[Sterna](https://github.com/materemias/sterna)** puts a compact session switcher beside your Tern panes: hover over a session to read where it left off, click to jump to its pane. Its dashboard opens as a plugin block beside the focused pane, and this plugin leaves a column like that at its width.
+- **[tern-awui](https://github.com/materemias/tern-awui)** is a small web app on your phone or in a browser for the omp agents running in Tern: see which one needs you, answer or steer it.
+- **[omp-stretch](https://github.com/materemias/omp-stretch)** makes omp's replies arrive as short gists; click a linked phrase and its detail grows in place. Short replies fit the narrow columns beside the focused one.
+
 ## Limits
 
 - Only columns widen. Panes stacked in a column keep their heights.
 - A row whose columns hold stacked panes, and whose dividers no single pane can move, is left as it is.
 - When the focused column changes, the two panes whose width changes get a new size, so the programs in them redraw. The pane giving up width sometimes gets a second size, one column narrower, as the glide ends.
-- If Tern misses a focus event, the plugin notices within 150 ms.
+- Tern has no event for a dragged divider, so the plugin checks the layout every 150 ms to tell a hand drag from its own changes.
 
 Tested with Tern 1.0.1.
 
