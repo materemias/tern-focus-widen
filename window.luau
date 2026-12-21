@@ -262,8 +262,9 @@ local function autoEven(cx: any)
 end
 
 -- Widens `pane`'s column in its row. `shares`: the fixed columns' shares from before a rebuild.
+-- `releaseOnly`: act only on a row that fell below `minimum` from `previous`, evening it.
 -- False only when nothing could act: no layout, or the tab is zoomed.
-local function widen(cx: any, pane: number?, minimum: number, w: number, normalized: boolean?, previous: number?, shares: { [number]: number }?): boolean
+local function widen(cx: any, pane: number?, minimum: number, w: number, normalized: boolean?, previous: number?, shares: { [number]: number }?, releaseOnly: boolean?): boolean
 	local tab, layout = tabLayout(cx, pane)
 	if not pane or not layout or layout.zoomed then
 		return false
@@ -273,6 +274,9 @@ local function widen(cx: any, pane: number?, minimum: number, w: number, normali
 		return p ~= nil and isPlugin(cx, p)
 	end
 	local group, groupPath = findGroup(layout.root, pane, fixed, {}, minimum)
+	if group and releaseOnly then
+		return true
+	end
 	if not group and previous and previous < minimum then
 		-- Release only a row that just fell below the threshold.
 		group, groupPath = findGroup(layout.root, pane, fixed, {}, previous)
@@ -385,11 +389,31 @@ end
 -- what has no event, chiefly a divider dragged by hand, which auto-even must notice.
 local seen = ""
 
+-- Raising Min columns evens the rows that fell below it, in every tab. A zoomed tab can't be
+-- changed, so its lowest old threshold waits in `release:<tab>` until it is unzoomed.
+local function release(cx: any, tab: number, layout: any, minimum: number, old: number): boolean
+	if layout.zoomed then
+		local pending = tern.kv.get("release:" .. tostring(tab))
+		tern.kv.set("release:" .. tostring(tab), if type(pending) == "number" then math.min(pending, old) else old)
+		return false
+	end
+	for _, p in leaves(layout.root, {}) do
+		widen(cx, p, minimum, 1, true, old, nil, true)
+	end
+	return true
+end
+
 local function check(cx: any, force: boolean?)
 	if cx and enabled() then
 		autoEven(cx)
 		local pane = cx.session:focused()
-		local _, layout = tabLayout(cx, pane)
+		local tab, layout = tabLayout(cx, pane)
+		local pending = tab and tern.kv.get("release:" .. tostring(tab))
+		if type(pending) == "number" and layout and not layout.zoomed then
+			tern.kv.set("release:" .. tostring(tab), nil)
+			release(cx, tab, layout, minColumns(), pending)
+			seen = ""
+		end
 		local sig = if layout then `{pane}:{#leaves(layout.root, {})}` else ""
 		if force or sig ~= seen then
 			-- Left unconsumed when widen couldn't act (zoomed), so it applies once it can.
@@ -414,6 +438,7 @@ tern.on("tab_closed", function(ev)
 	if getEven(ev.tab) then
 		setEven(ev.tab, nil)
 	end
+	tern.kv.set("release:" .. tostring(ev.tab), nil)
 end)
 
 tern.command({
@@ -521,10 +546,13 @@ tern.on("widget_action", function(ev, cx)
 		tern.kv.set("minColumns", minimum)
 		tern.chrome.refresh()
 		if enabled() and minimum ~= old then
-			-- Every tab: one widened under the old threshold may fall below the new one.
+			-- Every tab: rows widened under the old threshold may fall below the new one.
 			local w = weight()
 			for _, t in cx.session:tabs() do
-				widen(cx, t.pane, minimum, w, false, old)
+				local layout = cx.session:layout(t.id)
+				if layout and (minimum < old or release(cx, t.id, layout, minimum, old)) then
+					widen(cx, t.pane, minimum, w)
+				end
 			end
 		end
 	end
