@@ -369,7 +369,7 @@ class Take:
 
 
 def main():
-    take = Take(Path(sys.argv[1] if len(sys.argv) > 1 else "/tmp/focus-widen-film"))
+    take = Take(Path(sys.argv[1] if len(sys.argv) > 1 else "/tmp/focus-widen-film").resolve())
     take.prepare()
     try:
         take.start()
