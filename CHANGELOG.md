@@ -1,0 +1,10 @@
+# Changelog
+
+## Unreleased
+
+### Features
+
+- In a tab with 4+ columns, the focused column widens and the others narrow as focus moves.
+- Columns whose width doesn't change keep it exactly when focus moves.
+- Tabs with 2 or 3 panes get equal widths when a pane opens or closes, unless dragged by hand.
+- A widget sets the column threshold and the focus width.
