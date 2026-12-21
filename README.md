@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/tern-focus-widen.png" alt="tern-focus-widen gives your focus room: four ink-wash terns on a line, the second spreading its wings while the others lean aside" width="320">
+</p>
+
 # tern-focus-widen
 
 **The column you work in gets the room. The others step aside.**
