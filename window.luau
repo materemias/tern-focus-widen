@@ -17,8 +17,6 @@ local POLL_MS = 1000
 local EVEN_MIN, EVEN_MAX = 2, 3
 local EVEN_TOLERANCE = 0.02 -- of a split; a divider this close to even counts as evened
 
-type Tree = { pane: number?, kind: string?, id: number?, split: string?, ratio: number?, [number]: Tree }
-
 -- Optional API fields arrive as tern.json.null.
 local function val(x: any): any
 	if x == nil or x == tern.json.null then
@@ -41,15 +39,15 @@ local function weight(): number
 	return if type(w) == "number" and w >= 1 then w else DEFAULT_WEIGHT
 end
 
-local function isRow(n: Tree): boolean
+local function isRow(n: TabTree): boolean
 	return val(n.split) == "right"
 end
 
-local function ratio(n: Tree): number
+local function ratio(n: TabTree): number
 	return val(n.ratio) or 0.5
 end
 
-local function contains(n: Tree, pane: number): boolean
+local function contains(n: TabTree, pane: number): boolean
 	local p = val(n.pane)
 	if p then
 		return p == pane
@@ -59,7 +57,7 @@ end
 
 -- Columns of a run of side-by-side splits (every maximal non-row subtree, left to right) with
 -- their current share of the run's width.
-local function flatten(n: Tree, share: number, out: { { node: Tree, share: number } })
+local function flatten(n: TabTree, share: number, out: { { node: TabTree, share: number } })
 	if isRow(n) then
 		local r = ratio(n)
 		flatten(n[1], share * r, out)
@@ -70,35 +68,40 @@ local function flatten(n: Tree, share: number, out: { { node: Tree, share: numbe
 	return out
 end
 
--- The outermost run of side-by-side splits around `pane` with enough countable columns, and
--- its path of child indices from `n`.
-local function findGroup(n: Tree, pane: number, fixed: (Tree) -> boolean, path: { number }, minimum: number): (Tree?, { number })
+-- Whether `n` holds only plugin blocks: such a column keeps its width and doesn't count.
+local function pluginOnly(n: TabTree): boolean
 	if val(n.pane) then
-		return nil, path
+		return val(n.kind) == "plugin"
+	end
+	return pluginOnly(n[1]) and pluginOnly(n[2])
+end
+
+-- The outermost run of side-by-side splits around `pane` with enough countable columns.
+local function findGroup(n: TabTree, pane: number, minimum: number): TabTree?
+	if val(n.pane) then
+		return nil
 	end
 	if isRow(n) then
 		local count, focusCol = 0, nil
 		for _, c in flatten(n, 1, {}) do
-			if not fixed(c.node) then
+			if not pluginOnly(c.node) then
 				count += 1
 			end
 			if contains(c.node, pane) then
 				focusCol = c.node
 			end
 		end
-		if focusCol and count >= minimum and not fixed(focusCol) then
-			return n, path
+		if focusCol and count >= minimum and not pluginOnly(focusCol) then
+			return n
 		end
 	end
 	for i = 1, 2 do
 		local child = n[i]
 		if child and contains(child, pane) then
-			local sub = table.clone(path)
-			table.insert(sub, i)
-			return findGroup(child, pane, fixed, sub, minimum)
+			return findGroup(child, pane, minimum)
 		end
 	end
-	return nil, path
+	return nil
 end
 
 -- Per tab, what auto-even last saw: the pane count (0 outside the 2-3 range) and whether a
@@ -120,13 +123,9 @@ local function setEven(tab: number, st: EvenState?)
 	tern.kv.set("even:" .. tostring(tab), st)
 end
 
-local function isPlugin(n: Tree): boolean
-	return val(n.kind) == "plugin"
-end
-
-local function hasPlugin(n: Tree): boolean
+local function hasPlugin(n: TabTree): boolean
 	if val(n.pane) then
-		return isPlugin(n)
+		return val(n.kind) == "plugin"
 	end
 	return hasPlugin(n[1]) or hasPlugin(n[2])
 end
@@ -137,7 +136,7 @@ local function tabLayout(cx: any, pane: number?): (any, any)
 	return tab, tab and cx.session:layout(tab)
 end
 
-local function leaves(n: Tree, out: { number }): { number }
+local function leaves(n: TabTree, out: { number }): { number }
 	local p = val(n.pane)
 	if p then
 		table.insert(out, p)
@@ -148,7 +147,7 @@ local function leaves(n: Tree, out: { number }): { number }
 	return out
 end
 
-local function splitRatios(n: Tree, out: { number }): { number }
+local function splitRatios(n: TabTree, out: { number }): { number }
 	if not val(n.pane) then
 		table.insert(out, ratio(n))
 		splitRatios(n[1], out)
@@ -159,7 +158,7 @@ end
 
 -- Columns (or rows) `n` spans along `axis`, as Tern's `even` weighs each split's sides: a subtree
 -- split the other way counts as one, so `A | (B / C)` evens to halves and `A | B | C` to thirds.
-local function span(n: Tree, axis: string): number
+local function span(n: TabTree, axis: string?): number
 	if val(n.split) == axis then
 		return span(n[1], axis) + span(n[2], axis)
 	end
@@ -168,7 +167,7 @@ end
 
 -- Whether every split is within EVEN_TOLERANCE of what `even` would set: Tern's own even, or a
 -- divider dragged back by eye.
-local function isEven(n: Tree): boolean
+local function isEven(n: TabTree): boolean
 	if val(n.pane) then
 		return true
 	end
@@ -239,16 +238,13 @@ local function widen(cx: any, pane: number?, minimum: number, w: number, previou
 	if not pane or not layout or layout.zoomed or not supported(cx) then
 		return false
 	end
-	local function fixed(c: Tree): boolean
-		return val(c.pane) ~= nil and isPlugin(c)
-	end
-	local group = findGroup(layout.root, pane, fixed, {}, minimum)
+	local group = findGroup(layout.root, pane, minimum)
 	if group and releaseOnly then
 		return true
 	end
 	if not group and previous and previous < minimum then
 		-- Release only a row that just fell below the threshold.
-		group = findGroup(layout.root, pane, fixed, {}, previous)
+		group = findGroup(layout.root, pane, previous)
 		minimum, w = previous, 1
 	end
 	if not group then
@@ -259,7 +255,7 @@ local function widen(cx: any, pane: number?, minimum: number, w: number, previou
 	local columns = flatten(group, 1, {})
 	local free, others = 1, 0
 	for _, c in columns do
-		if fixed(c.node) then
+		if pluginOnly(c.node) then
 			free -= c.share
 		elseif not contains(c.node, pane) then
 			others += 1
@@ -269,20 +265,21 @@ local function widen(cx: any, pane: number?, minimum: number, w: number, previou
 	if others >= 3 then
 		focusShare = math.min(focusShare, MAX_SHARE)
 	end
-	local target: { [Tree]: number } = {}
+	local target: { [TabTree]: number } = {}
 	for _, c in columns do
-		target[c.node] = if fixed(c.node)
+		target[c.node] = if pluginOnly(c.node)
 			then c.share
 			elseif contains(c.node, pane) then focusShare
 			else (free - focusShare) / others
 	end
-	local function sum(n: Tree): number
+	local function sum(n: TabTree): number
 		return target[n] or (sum(n[1]) + sum(n[2]))
 	end
 
 	-- Outermost split first: setting one fits the splits inside it to Tern's minimum pane size,
 	-- so below a split that was set every split is set too, its old ratio no longer to be trusted.
-	local function apply(n: Tree, forced: boolean)
+	local changed = false
+	local function apply(n: TabTree, forced: boolean)
 		if target[n] then
 			return
 		end
@@ -290,12 +287,20 @@ local function widen(cx: any, pane: number?, minimum: number, w: number, previou
 		local want = a / (a + b)
 		if forced or math.abs(want - ratio(n)) > 1e-5 then
 			cx.layout:set_ratio(tab, val(n.id) :: number, want)
-			forced = true
+			forced, changed = true, true
 		end
 		apply(n[1], forced)
 		apply(n[2], forced)
 	end
 	apply(group, false)
+	-- `set_ratio` sends no `split_resized`: a dragged tab this left even counts as not dragged.
+	local st = if changed then getEven(tab) else nil
+	if st and st.manual then
+		local now = cx.session:layout(tab)
+		if now and isEven(now.root) then
+			setEven(tab, { n = st.n, manual = false })
+		end
+	end
 	return true
 end
 
@@ -319,7 +324,7 @@ local function release(cx: any, tab: number, layout: any, minimum: number, old: 
 end
 
 local function check(cx: any, force: boolean?)
-	if cx and enabled() then
+	if cx and enabled() and supported(cx) then
 		autoEven(cx)
 		local pane = cx.session:focused()
 		local tab, layout = tabLayout(cx, pane)
@@ -343,21 +348,29 @@ local function poll(cx: any)
 	check(cx)
 end
 
-for _, event in { "focus", "pane_created", "pane_closed", "zoom_changed" } do
+-- `float_moved` covers a float docked by drag, which changes the tiled pane count.
+for _, event in { "focus", "pane_created", "pane_closed", "zoom_changed", "float_moved" } do
 	tern.on(event, function(_, cx)
 		check(cx)
 	end)
 end
 
 -- A divider the user moved (dragged, a resize chord, Even out splits); `set_ratio` and `even`
--- calls, the plugin's own, don't send this. A tab moved back to even counts as not dragged.
+-- calls, the plugin's own, don't send this. A tab moved back to even counts as not dragged. The
+-- count comes from the layout, as a pane parked or moved away since sent no event.
 tern.on("split_resized", function(ev, cx)
+	local layout = cx.session:layout(ev.tab)
+	if not layout then
+		return
+	end
+	local n = #leaves(layout.root, {})
+	if n < EVEN_MIN or n > EVEN_MAX or hasPlugin(layout.root) then
+		return
+	end
+	local manual = not isEven(layout.root)
 	local st = getEven(ev.tab)
-	if st and st.n ~= 0 then
-		local layout = cx.session:layout(ev.tab)
-		if layout then
-			setEven(ev.tab, { n = st.n, manual = not isEven(layout.root) })
-		end
+	if not st or st.n ~= n or st.manual ~= manual then
+		setEven(ev.tab, { n = n, manual = manual })
 	end
 end)
 
@@ -375,10 +388,10 @@ tern.command({
 		local on = not enabled()
 		tern.kv.set("enabled", on)
 		tern.chrome.refresh()
-		local zoomed = false
+		local zoomed, can = false, supported(cx)
 		if on then
-			seen = "" -- widens at the next poll
-		else
+			check(cx, true)
+		elseif can then
 			-- Weight 1 evens every row widen works on; unlike Tern's even, plugin columns keep their
 			-- width and stacked panes their heights.
 			local minimum = minColumns()
@@ -397,6 +410,7 @@ tern.command({
 			"info",
 			if on
 				then `Focus widen on from {minColumns()} columns`
+				elseif not can then "Focus widen off"
 				elseif zoomed then "Focus widen off; rows evened, except in zoomed tabs"
 				else "Focus widen off; rows evened"
 		)

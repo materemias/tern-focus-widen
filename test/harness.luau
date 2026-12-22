@@ -5,7 +5,9 @@
 -- - Pane widths in cells are the pane's share of the tab times `TAB_COLS`, floored (Tern's grid fits
 --   whole cells; padding, borders and pixel rounding are ignored).
 -- - `focus` fires only when the focused pane changes (session.rs `touch`); focusing another pane of
---   a zoomed tab unzooms it (session.rs `focus`) and the focus event alone tells the plugin.
+--   a zoomed tab unzooms it (session.rs `focus`), which sends `zoom_changed` too.
+-- - `old` is Tern 1.0.1: no `set_ratio`, no split `id` or leaf `kind` in the tree, and no
+--   `split_resized` or `zoom_changed`.
 -- - The floor is `MIN_COLS` x `MIN_ROWS` cells (view/stage.rs floor) without the pane header height.
 -- - New panes come only from an explicit split (layout.rs `split_in`, at one half); Tern's automatic
 --   placement (`Node::place`, which can even a run as it inserts) is not modelled.
@@ -302,18 +304,22 @@ local function insertIn(n, target: number, pane: number, split: number, dir: str
 	return insertIn(n.a, target, pane, split, dir) or insertIn(n.b, target, pane, split, dir)
 end
 
--- plugins/cx/layout_ext.rs `tree_table`: what `cx.session:layout(tab).root` returns.
-local function treeTable(n, panes)
+-- plugins/cx/layout_ext.rs `tree_table`: what `cx.session:layout(tab).root` returns; Tern 1.0.1
+-- (`old`) gives neither split ids nor leaf kinds.
+local function treeTable(n, panes, old: boolean?)
 	if isSplit(n) then
-		return { id = n.id, split = n.axis, ratio = n.ratio, treeTable(n.a, panes), treeTable(n.b, panes) }
+		return { id = if old then nil else n.id, split = n.axis, ratio = n.ratio, treeTable(n.a, panes, old), treeTable(n.b, panes, old) }
 	end
-	return { pane = n.pane, kind = panes[n.pane].kind }
+	return { pane = n.pane, kind = if old then nil else panes[n.pane].kind }
 end
 
--- Every split's ratio by id.
+-- Events Tern 1.0.1 doesn't send.
+local SINCE_1_0_2 = { split_resized = true, zoom_changed = true }
+
+-- Every split as { id, ratio }, in tree order.
 local function ratios(n, out)
 	if isSplit(n) then
-		out[n.id] = n.ratio
+		table.insert(out, { n.id, n.ratio })
 		ratios(n.a, out)
 		ratios(n.b, out)
 	end
@@ -338,6 +344,7 @@ function H.new(opts: { source: string, manifest: string, linked: boolean?, old: 
 	local tabs = {} -- in order: { id, root, zoomed, focus }
 	local focused: number? = nil
 	local announced: number? = nil -- the focus the plugin last heard of
+	local queued = {} -- events the next delivery sends first, as { name, ev }
 	local kv = {}
 	local kvFailures = 0
 	local timers = {} -- { due, seq, fn }
@@ -370,8 +377,9 @@ function H.new(opts: { source: string, manifest: string, linked: boolean?, old: 
 	-- session.rs `focus`: zoom holds only while its pane keeps focus.
 	local function setFocus(pane: number)
 		local t = tabOf(pane)
-		if t.focus ~= pane then
+		if t.focus ~= pane and t.zoomed then
 			t.zoomed = false
+			table.insert(queued, { "zoom_changed", { tab = t.id, zoomed = false } })
 		end
 		t.focus = pane
 		focused = pane
@@ -386,7 +394,7 @@ function H.new(opts: { source: string, manifest: string, linked: boolean?, old: 
 		if not t then
 			return nil
 		end
-		return { tab = t.id, root = treeTable(t.root, panes), focus = t.focus, zoomed = t.zoomed, floats = {} }
+		return { tab = t.id, root = treeTable(t.root, panes, opts.old), focus = t.focus, zoomed = t.zoomed, floats = {} }
 	end
 	function session:tab_of(p: number): number?
 		local t = tabOf(p)
@@ -433,10 +441,12 @@ function H.new(opts: { source: string, manifest: string, linked: boolean?, old: 
 		end
 	end
 
-	-- Hands `events` ({ name, ev } pairs) to the plugin after one frame, a `focus` added when the
-	-- focused pane changed, then frames again; repeats while the plugin itself moved focus.
+	-- Hands the queued events, then `events` ({ name, ev } pairs), to the plugin, a `focus` added
+	-- when the focused pane changed; repeats while the plugin itself moved focus.
 	local function deliver(events: { { any } })
 		for _ = 1, 4 do
+			table.move(events, 1, #events, #queued + 1, queued)
+			events, queued = queued, {}
 			if focused ~= announced then
 				announced = focused
 				table.insert(events, { "focus", { pane = focused, tab = focused and tabOf(focused).id } })
@@ -445,8 +455,10 @@ function H.new(opts: { source: string, manifest: string, linked: boolean?, old: 
 				return
 			end
 			for _, e in events do
-				for _, fn in handlers[e[1]] or {} do
-					call(fn, e[2], cx)
+				if not (opts.old and SINCE_1_0_2[e[1]]) then
+					for _, fn in handlers[e[1]] or {} do
+						call(fn, e[2], cx)
+					end
 				end
 			end
 			events = {}
@@ -454,7 +466,7 @@ function H.new(opts: { source: string, manifest: string, linked: boolean?, old: 
 		error("focus keeps moving")
 	end
 
-	-- A command, widget action or timer callback: run, then a frame and any focus it moved.
+	-- A command, widget action or timer callback: run, then deliver any focus it moved.
 	local function hook(fn, ...)
 		call(fn, ...)
 		deliver({})
@@ -618,9 +630,9 @@ function H.new(opts: { source: string, manifest: string, linked: boolean?, old: 
 		local before = ratios(t.root, {})
 		setRatioIn(t.root, FULL, s.id, ratio)
 		local events = {}
-		for id, r in ratios(t.root, {}) do
-			if before[id] ~= r then
-				table.insert(events, { "split_resized", { tab = t.id, split = id, ratio = r } })
+		for i, r in ratios(t.root, {}) do
+			if before[i][2] ~= r[2] then
+				table.insert(events, { "split_resized", { tab = t.id, split = r[1], ratio = r[2] } })
 			end
 		end
 		deliver(events)
@@ -698,6 +710,14 @@ function H.new(opts: { source: string, manifest: string, linked: boolean?, old: 
 		local out = {}
 		for _, r in layOut(tabById(tab).root, FULL, {}) do
 			table.insert(out, r.rect.w)
+		end
+		return out
+	end
+	-- Each pane's share of the tab's height, in reading order.
+	function w.heights(tab: number): { number }
+		local out = {}
+		for _, r in layOut(tabById(tab).root, FULL, {}) do
+			table.insert(out, r.rect.h)
 		end
 		return out
 	end
