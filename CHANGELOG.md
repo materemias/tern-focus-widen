@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.3.0 (2026-12-22)
+
 ### Breaking
 
 - Update Tern to 1.0.2 or later: on an older Tern nothing widens.
@@ -10,6 +12,7 @@
 
 - Rows whose columns hold stacked panes widen too.
 - A divider dragged by hand is noticed at once.
+- An idle Tern window spends less CPU on focus widen.
 
 ## 0.2.1 (2026-12-21)
 
