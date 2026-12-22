@@ -7,7 +7,7 @@ local H = require("./harness")
 local SOURCE, MANIFEST = ...
 assert(type(SOURCE) == "string" and type(MANIFEST) == "string", "usage: luau test/run.luau -a <window.luau> <plugin.toml>")
 
-local POLL = 150
+local POLL = 1000
 local TICK = 10 * 60 * 1000
 
 local function new(linked: boolean?, manifest: string?)
@@ -116,6 +116,12 @@ case("2-3 panes: auto-even on open and close, a drag kept, Even tab clears it", 
 	w.advance(POLL * 4)
 	same(w.widths(tab), { cells(0.6), cells(0.2), cells(0.2) }, "drag kept across polls")
 
+	w.drag(p[1], 1 / 3)
+	w.close(c, b)
+	same(w.widths(tab), { 108, 108 }, "a drag back to even counts as not dragged")
+	c = w.split(b)
+	w.drag(p[1], 0.6)
+
 	w.close(c, b)
 	same(w.widths(tab), { cells(0.6), cells(0.4) }, "drag kept when a pane closes")
 
@@ -137,7 +143,6 @@ case("Zoomed tab: a weight change while zoomed applies after unzoom", function()
 	same(w.widths(tab), widened, "unchanged while zoomed")
 
 	w.zoom(tab, false)
-	w.advance(POLL)
 	local s = w.shares(tab)
 	near(s[1], 2.25 / 5.25, 1e-4, "A at the new weight")
 	near(s[2], 1 / 5.25, 1e-4, "B narrowed")
@@ -210,7 +215,7 @@ case("Toggle off evens widened rows in every tab, plugin column kept; on widens 
 	eq(w.widths(t1)[5], plugin, "plugin column still at its width")
 end)
 
-case("Unreachable dividers: the run is rebuilt and the plugin column keeps its share", function()
+case("Nested dividers: each is set directly, order and the plugin column's share kept", function()
 	local w = window()
 	-- (A | B) | ((C | D) | P): no single pane moves the root divider. P has a fifth of the row.
 	local tab, p = w.tab({ "right", { "right", "t", "t" }, { "right", { "right", "t", "t" }, "p", 0.6 } })
@@ -219,12 +224,40 @@ case("Unreachable dividers: the run is rebuilt and the plugin column keeps its s
 	same(w.order(tab), p, "columns keep their order")
 	eq(w.focused(), p[1], "focus stays on A")
 	local s = w.shares(tab)
-	near(s[5], 0.2, 1e-4, "plugin share after the rebuild")
+	near(s[5], 0.2, 1e-4, "plugin share after")
 	near(s[1], 0.8 * 2 / 5, 1e-4, "A widened")
 	for i = 2, 4 do
 		near(s[i], 0.8 / 5, 1e-4, `column {i}`)
 	end
 	eq(w.widths(tab)[5], cells(0.2), "plugin width in cells")
+end)
+
+case("Stacked columns widen too, their panes keeping their heights", function()
+	local w = window()
+	-- (A | (B / C)) | ((D / E) | F): four columns, two of them stacked.
+	local tab, p = w.tab({ "right", { "right", "t", { "down", "t", "t" } }, { "right", { "down", "t", "t" }, "t" } })
+	w.advance(POLL)
+	local s = w.shares(tab)
+	near(s[1], 0.4, 1e-4, "A widened")
+	for i = 2, 6 do
+		near(s[i], 0.2, 1e-4, `pane {i}`)
+	end
+	w.focus(p[4])
+	s = w.shares(tab)
+	near(s[4], 0.4, 1e-4, "D's column widened")
+	near(s[5], 0.4, 1e-4, "E beside it, in the same column")
+	near(s[1], 0.2, 1e-4, "A narrowed")
+end)
+
+case("Tern 1.0.1 without set_ratio: one notice, nothing widened", function()
+	current = H.new({ source = SOURCE, manifest = MANIFEST, linked = true, old = true })
+	local w = current
+	local tab, p = w.tab(w.columns(4))
+	w.advance(POLL * 3)
+	w.focus(p[2])
+	same(w.widths(tab), { 108, 54, 27, 27 }, "row as opened: each split at a half")
+	eq(#w.toasts, 1, "one notice")
+	eq(w.toasts[1].title, "Focus widen needs Tern 1.0.2 or later", "notice")
 end)
 
 case("Wider and Narrower apply at once and a later poll leaves them", function()

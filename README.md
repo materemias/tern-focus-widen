@@ -10,7 +10,7 @@
 
 [Watch the MP4](docs/focus-widen.mp4)
 
-A [Tern](https://stencil.so/tern) plugin. In a tab with four or more side-by-side columns, the focused column gets twice the width of each other column, never more than half the row. Move focus and the widths follow, with Tern's own glide. Columns whose width doesn't change keep it exactly, so the programs in them are not resized.
+A [Tern](https://stencil.so/tern) plugin for Tern 1.0.2 or later. In a tab with four or more side-by-side columns, the focused column gets twice the width of each other column, never more than half the row. Move focus and the widths follow, with Tern's own glide. Columns whose width doesn't change keep it exactly, so the programs in them are not resized.
 
 **Configure it from Tern's widget bar.** The Focus widen widget shows the current setting, `4+ · 2.00×`; click it and its − and + buttons change how many columns turn it on and how wide the focused one gets. Each click applies at once.
 
@@ -50,14 +50,13 @@ Each of these runs fine on its own, and none needs setup for the others.
 ## Limits
 
 - Only columns widen. Panes stacked in a column keep their heights.
-- A row whose columns hold stacked panes, and whose dividers no single pane can move, is left as it is.
 - When the focused column changes, the two panes whose width changes get a new size, so the programs in them redraw. The pane giving up width sometimes gets a second size, one column narrower, as the glide ends.
-- Tern has no event for a dragged divider, so the plugin checks the layout every 150 ms to tell a hand drag from its own changes.
+- Parking a pane or moving it to another tab sends Tern no pane event, so the plugin checks the focused tab's pane count once a second.
 
 ## Development
 
 `test/check.sh` type-checks `window.luau` against Tern's definitions in `types/`, runs the tests against a fake Tern, and checks `CHANGELOG.md`. It needs `luau` and [luau-lsp](https://github.com/JohnnyMorganz/luau-lsp) on your PATH or in `~/.cache/luau-lsp/`. CI runs the same script, and a release tag is published only when it passes.
 
-Tested with Tern 1.0.1.
+Tested with Tern 1.0.2. On an older Tern the plugin shows a notice and changes nothing.
 
 MIT.

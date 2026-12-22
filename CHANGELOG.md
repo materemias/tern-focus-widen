@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Breaking
+
+- Update Tern to 1.0.2 or later: on an older Tern nothing widens.
+
+### Features
+
+- Rows whose columns hold stacked panes widen too.
+- A divider dragged by hand is noticed at once.
+
 ## 0.2.1 (2026-12-21)
 
 ### Fixes

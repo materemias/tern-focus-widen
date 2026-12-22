@@ -3,14 +3,9 @@
 -- app/tern/src/layout.rs (cited per function below) closely enough that ratios and column widths
 -- come out as Tern computes them. Deliberate simplifications:
 -- - Pane widths in cells are the pane's share of the tab times `TAB_COLS`, floored (Tern's grid fits
---   whole cells; padding, borders and pixel rounding are ignored). A terminal's `cols`, which
---   `cx.layout:resize` reads, is refreshed only by `frame()`: once before a batch of events is handed
---   to the plugin and once after it, and after each command, widget action and timer callback.
---   Within one plugin call it is stale, as in Tern until the next frame. A zoomed tab's focused
---   terminal fills the tab. Plugin panes have no terminal, so resize uses 80 x 24 for them
---   (plugins/cx/layout.rs resize).
+--   whole cells; padding, borders and pixel rounding are ignored).
 -- - `focus` fires only when the focused pane changes (session.rs `touch`); focusing another pane of
---   a zoomed tab, or moving a pane in it, unzooms it (session.rs `focus`, `move_pane`).
+--   a zoomed tab unzooms it (session.rs `focus`) and the focus event alone tells the plugin.
 -- - The floor is `MIN_COLS` x `MIN_ROWS` cells (view/stage.rs floor) without the pane header height.
 -- - New panes come only from an explicit split (layout.rs `split_in`, at one half); Tern's automatic
 --   placement (`Node::place`, which can even a run as it inserts) is not modelled.
@@ -246,41 +241,8 @@ local function setRatioIn(n, area, split: number, ratio: number): boolean
 	return setRatioIn(n.a, a, split, ratio) or setRatioIn(n.b, b, split, ratio)
 end
 
-local function findSplit(n, split: number)
-	if not isSplit(n) then
-		return nil
-	end
-	if n.id == split then
-		return n
-	end
-	return findSplit(n.a, split) or findSplit(n.b, split)
-end
-
--- layout.rs `Node::nearest_split`: the deepest split along `axis` on the path to `pane`.
-local function nearestSplit(n, pane: number, axis: string): number?
-	if not isSplit(n) then
-		return nil
-	end
-	local child = if contains(n.a, pane) then n.a elseif contains(n.b, pane) then n.b else nil
-	if not child then
-		return nil
-	end
-	return nearestSplit(child, pane, axis) or (if n.axis == axis then n.id else nil)
-end
-
 local AXIS = { left = "right", right = "right", up = "down", down = "down" }
 local FORWARD = { right = true, down = true }
-local OPPOSITE = { left = "right", right = "left", up = "down", down = "up" }
-
--- layout.rs `Node::resize`
-local function resizeTree(root, pane: number, dir: string, step: number): boolean
-	local split = nearestSplit(root, pane, AXIS[dir])
-	if not split then
-		return false
-	end
-	local delta = if FORWARD[dir] then step else -step
-	return setRatioIn(root, FULL, split, f32(findSplit(root, split).ratio + delta))
-end
 
 -- layout.rs `Node::weight`
 local function weight(n, axis: string): number
@@ -341,16 +303,26 @@ local function insertIn(n, target: number, pane: number, split: number, dir: str
 end
 
 -- plugins/cx/layout_ext.rs `tree_table`: what `cx.session:layout(tab).root` returns.
-local function treeTable(n)
+local function treeTable(n, panes)
 	if isSplit(n) then
-		return { split = n.axis, ratio = n.ratio, treeTable(n.a), treeTable(n.b) }
+		return { id = n.id, split = n.axis, ratio = n.ratio, treeTable(n.a, panes), treeTable(n.b, panes) }
 	end
-	return { pane = n.pane }
+	return { pane = n.pane, kind = panes[n.pane].kind }
+end
+
+-- Every split's ratio by id.
+local function ratios(n, out)
+	if isSplit(n) then
+		out[n.id] = n.ratio
+		ratios(n.a, out)
+		ratios(n.b, out)
+	end
+	return out
 end
 
 ---------------------------------------------------------------------------------------------------
 
-function H.new(opts: { source: string, manifest: string, linked: boolean? })
+function H.new(opts: { source: string, manifest: string, linked: boolean?, old: boolean? })
 	local w = {
 		errors = {}, -- raised by timer callbacks and handlers, as Tern logs them
 		toasts = {},
@@ -362,7 +334,7 @@ function H.new(opts: { source: string, manifest: string, linked: boolean? })
 		ids += 1
 		return ids
 	end
-	local panes = {} -- id -> { kind, cols, rows }
+	local panes = {} -- id -> { kind }
 	local tabs = {} -- in order: { id, root, zoomed, focus }
 	local focused: number? = nil
 	local announced: number? = nil -- the focus the plugin last heard of
@@ -394,31 +366,6 @@ function H.new(opts: { source: string, manifest: string, linked: boolean? })
 		end
 		return nil
 	end
-	local function rectOf(pane: number)
-		local t = tabOf(pane)
-		if not t then
-			return nil
-		end
-		for _, r in layOut(t.root, FULL, {}) do
-			if r.pane == pane then
-				return r.rect
-			end
-		end
-		return nil
-	end
-
-	-- What the next frame does: every terminal's grid fits its pane again (a zoomed pane, the tab).
-	local function frame()
-		for _, t in tabs do
-			for _, r in layOut(t.root, FULL, {}) do
-				local p = panes[r.pane]
-				if p.kind ~= "plugin" then
-					local rect = if t.zoomed and r.pane == t.focus then FULL else r.rect
-					p.cols, p.rows = cellsOf(rect.w, TAB_COLS), cellsOf(rect.h, TAB_ROWS)
-				end
-			end
-		end
-	end
 
 	-- session.rs `focus`: zoom holds only while its pane keeps focus.
 	local function setFocus(pane: number)
@@ -439,11 +386,7 @@ function H.new(opts: { source: string, manifest: string, linked: boolean? })
 		if not t then
 			return nil
 		end
-		return { tab = t.id, root = treeTable(t.root), focus = t.focus, zoomed = t.zoomed, floats = {} }
-	end
-	function session:pane(p: number)
-		local info = panes[p]
-		return info and { id = p, kind = info.kind }
+		return { tab = t.id, root = treeTable(t.root, panes), focus = t.focus, zoomed = t.zoomed, floats = {} }
 	end
 	function session:tab_of(p: number): number?
 		local t = tabOf(p)
@@ -458,43 +401,14 @@ function H.new(opts: { source: string, manifest: string, linked: boolean? })
 	end
 
 	local layout = {}
-	-- plugins/cx/layout.rs `resize`: `cells` of the pane's own cells, read from its terminal's grid.
-	function layout:resize(pane: number, side: string, cells: number): boolean
-		if cells < 0 then
-			side = OPPOSITE[side]
+	-- plugins/cx/layout_ext.rs `set_ratio` -> session.rs `set_tab_ratio`, clamped as a dragged
+	-- divider. Tern 1.0.1 (`old`) has no such method.
+	if not opts.old then
+		function layout:set_ratio(tab: number, split: number, ratio: number): boolean
+			assert(ratio > 0 and ratio < 1, "ratio must be between 0 and 1")
+			local t = tabById(tab)
+			return t ~= nil and setRatioIn(t.root, FULL, split, ratio)
 		end
-		local t = tabOf(pane)
-		local rect = rectOf(pane)
-		if not t or not rect then
-			return false
-		end
-		local p = panes[pane]
-		local cols, rows = 80, 24
-		if p.kind ~= "plugin" then
-			cols, rows = p.cols, p.rows
-		end
-		local share, count = rect.w, cols
-		if AXIS[side] == "down" then
-			share, count = rect.h, rows
-		end
-		return resizeTree(t.root, pane, side, f32(math.abs(cells) * share / math.max(count, 1)))
-	end
-	-- plugins/cx/layout.rs `move` -> session.rs `move_pane` for an edge in one tab: layout.rs
-	-- `Node::move_pane` (remove, then insert at 0.5), the tab unzoomed, the moved pane focused unless
-	-- `focus = false`.
-	function layout:move(pane: number, target: number, side: string, mopts: { focus: boolean? }?): boolean
-		local from, to = tabOf(pane), tabOf(target)
-		if pane == target or not from or not to or from ~= to then
-			return false
-		end
-		local ok = remove(from.root, pane) and insertIn(from.root, target, pane, nextId(), side)
-		if ok then
-			from.zoomed = false
-			if not (mopts and mopts.focus == false) then
-				setFocus(pane)
-			end
-		end
-		return ok
 	end
 	-- session.rs `equalize` -> layout.rs `Node::equalize`
 	function layout:even(tab: number)
@@ -530,13 +444,11 @@ function H.new(opts: { source: string, manifest: string, linked: boolean? })
 			if #events == 0 then
 				return
 			end
-			frame()
 			for _, e in events do
 				for _, fn in handlers[e[1]] or {} do
 					call(fn, e[2], cx)
 				end
 			end
-			frame()
 			events = {}
 		end
 		error("focus keeps moving")
@@ -545,7 +457,6 @@ function H.new(opts: { source: string, manifest: string, linked: boolean? })
 	-- A command, widget action or timer callback: run, then a frame and any focus it moved.
 	local function hook(fn, ...)
 		call(fn, ...)
-		frame()
 		deliver({})
 	end
 
@@ -628,7 +539,7 @@ function H.new(opts: { source: string, manifest: string, linked: boolean? })
 		local function build(s)
 			if type(s) == "string" then
 				local id = nextId()
-				panes[id] = { kind = if s == "p" then "plugin" else "terminal", cols = 80, rows = 24 }
+				panes[id] = { kind = if s == "p" then "plugin" else "terminal" }
 				table.insert(list, id)
 				return { pane = id }
 			end
@@ -642,7 +553,6 @@ function H.new(opts: { source: string, manifest: string, linked: boolean? })
 		if focus ~= false then
 			focused, announced = list[1], list[1]
 		end
-		frame()
 		return t.id, list
 	end
 
@@ -666,7 +576,7 @@ function H.new(opts: { source: string, manifest: string, linked: boolean? })
 	-- `split right|down` on `pane`: a new pane beside it at half its area, focused.
 	function w.split(pane: number, dir: string?): number
 		local id = nextId()
-		panes[id] = { kind = "terminal", cols = 80, rows = 24 }
+		panes[id] = { kind = "terminal" }
 		insertIn(tabOf(pane).root, pane, id, nextId(), dir or "right")
 		setFocus(id)
 		deliver({ { "pane_created", { pane = id } } })
@@ -688,7 +598,7 @@ function H.new(opts: { source: string, manifest: string, linked: boolean? })
 	end
 
 	-- A divider dragged by hand: the deepest side-by-side split whose left side holds `pane` gets
-	-- `ratio`, clamped as Tern clamps a drag. No event fires.
+	-- `ratio`, clamped as Tern clamps a drag. Tern sends `split_resized` for each split that moved.
 	function w.drag(pane: number, ratio: number)
 		local t = tabOf(pane)
 		local function find(n)
@@ -705,14 +615,24 @@ function H.new(opts: { source: string, manifest: string, linked: boolean? })
 			return nil
 		end
 		local s = assert(find(t.root), "no divider to drag")
+		local before = ratios(t.root, {})
 		setRatioIn(t.root, FULL, s.id, ratio)
-		frame()
+		local events = {}
+		for id, r in ratios(t.root, {}) do
+			if before[id] ~= r then
+				table.insert(events, { "split_resized", { tab = t.id, split = id, ratio = r } })
+			end
+		end
+		deliver(events)
 	end
 
-	-- Zooms the tab's focused pane, or back. No event fires.
+	-- Zooms the tab's focused pane, or back: `zoom_changed` when that changes.
 	function w.zoom(tab: number, on: boolean)
-		tabById(tab).zoomed = on
-		frame()
+		local t = tabById(tab)
+		if t.zoomed ~= on then
+			t.zoomed = on
+			deliver({ { "zoom_changed", { tab = tab, zoomed = on } } })
+		end
 	end
 
 	-- Runs every timer due within the next `ms`, in due order, each callback with a `cx`.
