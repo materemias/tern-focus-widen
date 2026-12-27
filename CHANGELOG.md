@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.4.0 (2026-12-27)
+
 ### Features
 
 - Widening starts at 3 columns unless you set Min columns yourself.
