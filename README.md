@@ -10,11 +10,11 @@
 
 [Watch the MP4](docs/focus-widen.mp4)
 
-A [Tern](https://stencil.so/tern) plugin for Tern 1.0.2 or later. In a tab with four or more side-by-side columns, the focused column gets twice the width of each other column, never more than half the row. Move focus and the widths follow, with Tern's own glide. Columns whose width doesn't change keep it exactly, so the programs in them are not resized.
+A [Tern](https://stencil.so/tern) plugin for Tern 1.0.2 or later. In a tab with three or more side-by-side columns, the focused column gets twice the width of each other column; with four or more columns it never takes more than half the row. Move focus and the widths follow, with Tern's own glide. Columns whose width doesn't change keep it exactly, so the programs in them are not resized.
 
-**Configure it from Tern's widget bar.** The Focus widen widget shows the current setting, `4+ · 2.00×`; click it and its − and + buttons change how many columns turn it on and how wide the focused one gets. Each click applies at once.
+**Configure it from Tern's widget bar.** The Focus widen widget shows the current setting, `3+ · 2.00×`; click it and its − and + buttons change how many columns turn it on and how wide the focused one gets. Each click applies at once.
 
-Tabs with two or three panes, below the threshold, are kept even instead: they get equal widths whenever a pane opens or closes, unless you dragged a divider by hand. Tabs holding a plugin block are skipped.
+Tabs with two or three panes are also kept even: they get equal widths whenever a pane opens or closes, unless you dragged a divider by hand. If the tab has enough columns to widen, the focused one then widens. Tabs holding a plugin block are never evened this way.
 
 ## Install
 
@@ -34,7 +34,7 @@ A copy linked with `tern plugin link` (a git checkout) never checks; update it w
 
 Click the **Focus widen** widget and use its − and + buttons:
 
-- **Min columns:** how many columns turn widening on (default 4).
+- **Min columns:** how many columns turn widening on (default 3).
 - **Focus width:** how much wider the focused column is (default 2×).
 
 The palette has the same switches: **Focus widen: Toggle**, **Wider focused column**, **Narrower focused column**, and **Even tab**.

@@ -8,7 +8,7 @@
 -- is even again (dragged back, Tern's even, or "Focus widen: Even tab") or leaves that pane range.
 -- Tabs holding a plugin block are skipped.
 
-local DEFAULT_COLUMNS = 4
+local DEFAULT_COLUMNS = 3
 local MAX_SHARE = 0.5
 local DEFAULT_WEIGHT = 2
 local WEIGHT_STEP = 0.25

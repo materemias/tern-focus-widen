@@ -80,14 +80,18 @@ case("4 columns: the focused one gets weight x the others, capped at half the ro
 		w.run("wider") -- past the 4x maximum: 4/7 of the row, capped at a half
 	end
 	near(w.shares(tab)[2], 0.5, 1e-4, "capped share")
-	eq(w.widgetText("width"), "4+ · 4.00×", "weight stops at 4x")
+	eq(w.widgetText("width"), "3+ · 4.00×", "weight stops at 4x")
 end)
 
-case("Min columns 3 from the widget: 3 columns widen, stay auto-even, even again on close", function()
+case("3 columns widen by default, even at Min columns 4, stay auto-even on close", function()
 	local w = window()
 	local tab, p = w.tab(w.columns(3))
 	w.advance(POLL)
-	same(w.widths(tab), { 72, 72, 72 }, "3 panes auto-evened under Min columns 4")
+	eq(w.widgetText("width"), "3+ · 2.00×", "default widget text")
+	same(w.widths(tab), { cells(0.5), cells(0.25), cells(0.25) }, "A widened by default")
+
+	w.widgetAction("width", "columns", "more")
+	same(w.widths(tab), { 72, 72, 72 }, "evened under Min columns 4")
 
 	w.widgetAction("width", "columns", "less")
 	eq(w.widgetText("width"), "3+ · 2.00×", "widget text")
@@ -107,6 +111,7 @@ case("2-3 panes: auto-even on open and close, a drag kept, Even tab clears it", 
 	local w = window()
 	local tab, p = w.tab("t")
 	w.advance(POLL)
+	w.widgetAction("width", "columns", "more") -- Min columns 4: three columns stay even
 	local b = w.split(p[1])
 	same(w.widths(tab), { 108, 108 }, "two panes")
 	local c = w.split(b)
@@ -163,6 +168,8 @@ case("Min columns 4 -> 5 evens a widened 4-column tab elsewhere", function()
 	w.advance(POLL)
 
 	w.widgetAction("width", "columns", "more")
+	near(w.shares(t1)[1], 0.4, 1e-4, "tab 1 still widened at Min columns 4")
+	w.widgetAction("width", "columns", "more")
 	same(w.widths(t1), { 54, 54, 54, 54 }, "tab 1 evened")
 	w.focus(p1[2])
 	same(w.widths(t1), { 54, 54, 54, 54 }, "tab 1 stays even under Min columns 5")
@@ -178,6 +185,7 @@ case("Min columns 4 -> 5 evens a zoomed widened tab once it is unzoomed", functi
 	w.advance(POLL)
 	w.zoom(t1, true)
 
+	w.widgetAction("width", "columns", "more")
 	w.widgetAction("width", "columns", "more")
 	same(w.widths(t1), widened, "zoomed tab untouched")
 
@@ -255,7 +263,6 @@ case("Min columns 3 -> 4 evens a dragged 3-column tab, which auto-evens again", 
 	local w = window()
 	local tab, p = w.tab(w.columns(3))
 	w.advance(POLL)
-	w.widgetAction("width", "columns", "less")
 	w.drag(p[1], 0.6)
 	w.widgetAction("width", "columns", "more")
 	same(w.widths(tab), { 72, 72, 72 }, "evened by the raised threshold")
